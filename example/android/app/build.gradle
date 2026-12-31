@@ -1,6 +1,7 @@
 plugins {
     id "com.android.application"
-    // AGP 9 supplies Kotlin. Apply Flutter after the Android application plugin.
+    id "org.jetbrains.kotlin.android"
+    // Apply Flutter after the Android and Kotlin Gradle plugins.
     id "dev.flutter.flutter-gradle-plugin"
 }
 
