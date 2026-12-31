@@ -69,6 +69,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Gradle 8.14 cannot run on the runner's default JDK 25.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -77,6 +83,10 @@ jobs:
       - name: Install example dependencies
         working-directory: example
         run: flutter pub get
+
+      - name: Test inspection, resume and local storage
+        working-directory: example
+        run: flutter test --no-pub test/inspection_report_test.dart test/task_storage_test.dart
 
       - name: Build example Android app
         working-directory: example
@@ -109,7 +119,7 @@ jobs:
         run: flutter build appbundle --release
 
       - name: Verify example Android release bundle
-        run: scripts/build_play_store_assets.sh --verify-aab example/build/app/outputs/bundle/release/app-release.aab
+        run: bash scripts/build_play_store_assets.sh --verify-aab example/build/app/outputs/bundle/release/app-release.aab
 
   example-ios:
     runs-on: macos-26

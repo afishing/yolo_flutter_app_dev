@@ -1,7 +1,7 @@
 plugins {
     id "com.android.application"
     id "org.jetbrains.kotlin.android"
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // Apply Flutter after the Android and Kotlin Gradle plugins.
     id "dev.flutter.flutter-gradle-plugin"
 }
 
@@ -20,8 +20,14 @@ def hasReleaseSigning = keystoreProperties["storeFile"] &&
 // Gradle property, e.g.:  ENABLE_QNN=1 flutter build appbundle --release
 def qnnEnabled = project.hasProperty("qnn") || (System.getenv("ENABLE_QNN") in ["1", "true", "TRUE", "yes"])
 
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 android {
-    namespace = "com.ultralytics.yolo"
+    namespace = "com.ultralytics.yolo.example"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -63,7 +69,7 @@ android {
     // When QNN is enabled the Hexagon DSP loads its Skel libraries via filesystem paths (ADSP_LIBRARY_PATH), so they
     // must be real files in nativeLibraryDir rather than mmapped out of the APK. Only needed for the QNN runtime, so
     // it is off by default — the standard release then packs native libs compressed.
-    packagingOptions {
+    packaging {
         jniLibs {
             useLegacyPackaging = qnnEnabled
         }

@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:ultralytics_yolo/ultralytics_yolo.dart';
 import 'package:ultralytics_yolo_example/presentation/models/drill_task.dart';
 
-
-/// 拍照采集屏幕 — 使用 YOLOView 实时检测，拍照时同步截取当前帧的检测结果。
+/// 拍照采集屏幕 — 使用 YOLOView 实时检测，按下快门时保留最近一次检测。
 ///
 /// 实时检测的 [YOLOResult] 通过 [YOLOView.onResult] 持续回调，
 /// 拍照时通过 [YOLOViewController.capturePhoto] 获取原始 JPEG，
@@ -13,11 +12,15 @@ import 'package:ultralytics_yolo_example/presentation/models/drill_task.dart';
 class BladeCaptureScreen extends StatefulWidget {
   final DrillTask task;
   final int bladeIndex;
+  final bool singleBlade;
+  final Future<void> Function()? onSave;
 
   const BladeCaptureScreen({
     super.key,
     required this.task,
     required this.bladeIndex,
+    this.singleBlade = false,
+    this.onSave,
   });
 
   @override
@@ -37,11 +40,15 @@ class _BladeCaptureScreenState extends State<BladeCaptureScreen> {
   /// 拍照闪光动画控制。
   bool _flash = false;
 
-  BladeData get _blade => widget.task.blades[widget.bladeIndex];
+  late int _currentBlade;
+  bool _capturing = false;
+
+  BladeData get _blade => widget.task.blades[_currentBlade];
 
   @override
   void initState() {
     super.initState();
+    _currentBlade = widget.bladeIndex;
     _controller = YOLOViewController();
   }
 
@@ -59,51 +66,47 @@ class _BladeCaptureScreenState extends State<BladeCaptureScreen> {
       return;
     }
 
-    // 截取原始照片（不含叠加框）
-    final Uint8List? bytes = await _controller.capturePhoto(
-      withOverlays: false,
-    );
-    if (bytes == null) {
-      _showSnack('拍照失败，请重试');
-      return;
-    }
-
-    // 闪光动画
-    setState(() => _flash = true);
-    Future.delayed(const Duration(milliseconds: 200), () {
-      if (mounted) setState(() => _flash = false);
-    });
-
-    // 将照片与当前帧的检测结果绑定存储
-    setState(() {
-      _blade.photos.add(
-        CapturedPhoto(
-          imageBytes: bytes,
-          detections: List.of(_latestDetections),
-        ),
+    if (_capturing) return;
+    setState(() => _capturing = true);
+    // 仅记录按下快门时的最新检测，不要在异步截取完成后读取后续帧的结果。
+    final detections = List.of(_latestDetections);
+    try {
+      final Uint8List? bytes = await _controller.capturePhoto(
+        withOverlays: false,
       );
-    });
+      if (!mounted) return;
+      if (bytes == null || bytes.isEmpty) {
+        _showSnack('拍照失败，请重试');
+        return;
+      }
+      setState(() {
+        _flash = true;
+        _blade.photos.add(
+          CapturedPhoto(imageBytes: bytes, detections: detections),
+        );
+      });
+      Future.delayed(const Duration(milliseconds: 200), () {
+        if (mounted) setState(() => _flash = false);
+      });
+      await widget.onSave?.call();
+    } on Exception {
+      if (mounted) _showSnack('采集时发生错误，请检查当前照片后再试');
+    } finally {
+      if (mounted) setState(() => _capturing = false);
+    }
   }
 
-  // ── 完成拍照 → 下一个刀翼或返回首页 ──────────────────
-
+  // 同一条路由内切换刀翼，避免首页在第一个刀翼结束时就提前返回。
   void _finishCapture() {
-    final isLastBlade = widget.bladeIndex >= widget.task.bladeCount - 1;
-
-    if (isLastBlade) {
-      // 所有刀翼拍照完成 → 返回首页（首页已持有 task 引用）
+    if (_capturing || _blade.photos.isEmpty) return;
+    if (widget.singleBlade || _currentBlade + 1 >= widget.task.blades.length) {
       Navigator.of(context).pop();
-    } else {
-      // 还有更多刀翼 → 进入下一个刀翼拍照
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => BladeCaptureScreen(
-            task: widget.task,
-            bladeIndex: widget.bladeIndex + 1,
-          ),
-        ),
-      );
+      return;
     }
+    setState(() {
+      _currentBlade++;
+      _latestDetections = const [];
+    });
   }
 
   // ── UI ──────────────────────────────────────────────────
@@ -132,11 +135,9 @@ class _BladeCaptureScreenState extends State<BladeCaptureScreen> {
             },
           ),
 
-          // 顶部信息栏
-          _buildTopBar(),
-
-          // 模型加载指示
+          // 模型加载期间也要可以返回，避免无权限或模型不可用时卡在相机页。
           if (!_modelLoaded) _buildLoadingOverlay(),
+          _buildTopBar(),
 
           // 底部操作栏
           _buildBottomBar(),
@@ -171,19 +172,26 @@ class _BladeCaptureScreenState extends State<BladeCaptureScreen> {
           ),
           child: Row(
             children: [
-              const Icon(Icons.precision_manufacturing, color: Colors.white),
+              const BackButton(color: Colors.white),
               const SizedBox(width: 8),
-              Text(
-                '钻头 ${widget.task.drillBitNumber}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
+              Expanded(
+                child: Text(
+                  '钻头 ${widget.task.drillBitNumber}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.blue,
                   borderRadius: BorderRadius.circular(20),
@@ -235,10 +243,7 @@ class _BladeCaptureScreenState extends State<BladeCaptureScreen> {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [
-                Colors.transparent,
-                Colors.black.withValues(alpha: 0.8),
-              ],
+              colors: [Colors.transparent, Colors.black.withValues(alpha: 0.8)],
             ),
           ),
           padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
@@ -291,9 +296,14 @@ class _BladeCaptureScreenState extends State<BladeCaptureScreen> {
                   // 完成拍照按钮
                   if (photoCount > 0)
                     FilledButton.icon(
-                      onPressed: _finishCapture,
+                      onPressed: _capturing ? null : _finishCapture,
                       icon: const Icon(Icons.check),
-                      label: const Text('完成拍照'),
+                      label: Text(
+                        widget.singleBlade ||
+                                _currentBlade + 1 >= widget.task.blades.length
+                            ? '完成拍照'
+                            : '下一刀翼',
+                      ),
                     ),
                 ],
               ),
@@ -304,7 +314,7 @@ class _BladeCaptureScreenState extends State<BladeCaptureScreen> {
                 width: double.infinity,
                 height: 52,
                 child: FilledButton.tonalIcon(
-                  onPressed: _capture,
+                  onPressed: _capturing ? null : _capture,
                   icon: const Icon(Icons.camera_alt, size: 28),
                   label: const Text('拍照', style: TextStyle(fontSize: 18)),
                   style: FilledButton.styleFrom(
