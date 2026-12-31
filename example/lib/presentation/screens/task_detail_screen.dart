@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:ultralytics_yolo_example/presentation/models/drill_task.dart';
+import 'package:ultralytics_yolo_example/presentation/screens/blade_capture_screen.dart';
 import 'package:ultralytics_yolo_example/presentation/screens/inspection_report.dart';
 import 'package:ultralytics_yolo_example/presentation/screens/tooth_selection_screen.dart';
 
@@ -10,13 +11,52 @@ import 'package:ultralytics_yolo_example/presentation/screens/tooth_selection_sc
 class TaskDetailScreen extends StatefulWidget {
   final DrillTask task;
 
-  const TaskDetailScreen({super.key, required this.task});
+  final Future<void> Function()? onSave;
+
+  const TaskDetailScreen({super.key, required this.task, this.onSave});
 
   @override
   State<TaskDetailScreen> createState() => _TaskDetailScreenState();
 }
 
 class _TaskDetailScreenState extends State<TaskDetailScreen> {
+  Future<void> _resume(int index, {bool capture = false}) async {
+    final task = widget.task;
+    final blade = task.blades[index];
+    final needsCapture = capture || blade.photos.isEmpty;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => needsCapture
+            ? BladeCaptureScreen(
+                task: task,
+                bladeIndex: index,
+                singleBlade: true,
+                onSave: widget.onSave,
+              )
+            : ToothSelectionScreen(task: task, bladeIndex: index),
+      ),
+    );
+    if (mounted) setState(() {});
+    await widget.onSave?.call();
+  }
+
+  Future<void> _showReport() async {
+    final index = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => InspectionReport(task: widget.task, allowResume: true),
+    );
+    if (mounted && index != null) {
+      final blade = widget.task.blades[index];
+      await _resume(
+        index,
+        capture: blade.photos.every((p) => p.detections.isEmpty),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
@@ -27,13 +67,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           IconButton(
             tooltip: '检测摘要',
             icon: const Icon(Icons.assignment_outlined),
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              useSafeArea: true,
-              showDragHandle: true,
-              builder: (_) => InspectionReport(task: task),
-            ),
+            onPressed: _showReport,
           ),
         ],
       ),
@@ -94,14 +128,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           const SizedBox(height: 8),
 
           // 各刀翼卡片
-          ...task.blades.map(
-            (blade) => _BladeCard(
+          for (final (index, blade) in task.blades.indexed)
+            _BladeCard(
               blade: blade,
-              onTap: blade.photos.isEmpty
-                  ? null
-                  : () => _enterToothSelection(blade.bladeNumber - 1),
+              onTap: () => _resume(index),
+              onCapture: () => _resume(index, capture: true),
             ),
-          ),
         ],
       ),
     );
@@ -109,26 +141,20 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 
   int get _totalPhotos =>
       widget.task.blades.fold(0, (sum, b) => sum + b.photos.length);
-
-  void _enterToothSelection(int bladeIndex) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            ToothSelectionScreen(task: widget.task, bladeIndex: bladeIndex),
-      ),
-    );
-    // 返回后刷新 UI（刀齿选择可能已变更）
-    if (mounted) setState(() {});
-  }
 }
 
 // ── 刀翼卡片 ──────────────────────────────────────────────
 
 class _BladeCard extends StatelessWidget {
   final BladeData blade;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
+  final VoidCallback onCapture;
 
-  const _BladeCard({required this.blade, this.onTap});
+  const _BladeCard({
+    required this.blade,
+    required this.onTap,
+    required this.onCapture,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -188,7 +214,7 @@ class _BladeCard extends StatelessWidget {
                       )
                     else
                       Text(
-                        '未拍照',
+                        '未拍照 · 点击补拍',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -197,6 +223,11 @@ class _BladeCard extends StatelessWidget {
                 ),
               ),
 
+              IconButton(
+                tooltip: '补拍刀翼 ${blade.bladeNumber}',
+                icon: const Icon(Icons.add_a_photo_outlined),
+                onPressed: onCapture,
+              ),
               // 状态图标
               if (hasPhotos)
                 Icon(

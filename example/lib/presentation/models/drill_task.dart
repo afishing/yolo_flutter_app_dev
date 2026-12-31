@@ -27,7 +27,7 @@ class SelectedTooth {
 /// 拍照采集的一张照片及其对应的实时检测结果。
 ///
 /// detections 来自拍照瞬间 YOLOView 的 onResult 回调，
-/// 与照片帧同步截取，无需事后重新推理。
+/// 在按下快门时保留最近一次回调，未保证与 JPEG 严格同帧。
 class CapturedPhoto {
   /// 原始 JPEG 字节。
   Uint8List imageBytes;

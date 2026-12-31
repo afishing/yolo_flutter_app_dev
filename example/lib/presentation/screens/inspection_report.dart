@@ -35,13 +35,26 @@ String inspectionSummary(DrillTask task) {
 }
 
 class InspectionReport extends StatelessWidget {
-  const InspectionReport({super.key, required this.task});
+  const InspectionReport({
+    super.key,
+    required this.task,
+    this.allowResume = false,
+  });
+
+  final bool allowResume;
 
   final DrillTask task;
 
   @override
   Widget build(BuildContext context) {
     final summary = inspectionSummary(task);
+    final missing = task.blades.indexWhere((b) => b.photos.isEmpty);
+    final next = missing >= 0
+        ? missing
+        : task.blades.indexWhere((b) => b.selectedTeeth.isEmpty);
+    final capture =
+        next >= 0 &&
+        task.blades[next].photos.every((p) => p.detections.isEmpty);
     return SafeArea(
       child: ListView(
         shrinkWrap: true,
@@ -51,6 +64,18 @@ class InspectionReport extends StatelessWidget {
           const SizedBox(height: 12),
           SelectableText(summary, style: const TextStyle(height: 1.65)),
           const SizedBox(height: 18),
+          if (allowResume && next >= 0) ...[
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).pop(next),
+              icon: Icon(
+                capture ? Icons.add_a_photo_outlined : Icons.touch_app,
+              ),
+              label: Text(
+                '${capture ? '补拍' : '选齿'} · 刀翼 ${task.blades[next].bladeNumber}',
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           FilledButton.icon(
             icon: const Icon(Icons.copy_outlined),
             label: const Text('复制文字摘要'),

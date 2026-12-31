@@ -9,7 +9,14 @@ import 'package:ultralytics_yolo_example/presentation/services/task_storage.dart
 ///
 /// 展示任务列表，FAB 创建新任务。
 class DrillHomeScreen extends StatefulWidget {
-  const DrillHomeScreen({super.key});
+  const DrillHomeScreen({
+    super.key,
+    this.loadTasks = TaskStorage.loadAll,
+    this.saveTasks = TaskStorage.saveAll,
+  });
+
+  final Future<List<DrillTask>> Function() loadTasks;
+  final Future<void> Function(List<DrillTask>) saveTasks;
 
   @override
   State<DrillHomeScreen> createState() => _DrillHomeScreenState();
@@ -18,6 +25,15 @@ class DrillHomeScreen extends StatefulWidget {
 class _DrillHomeScreenState extends State<DrillHomeScreen> {
   final List<DrillTask> _tasks = [];
   bool _isLoading = true;
+  bool _readFailed = false;
+  final _query = TextEditingController();
+  bool _pendingOnly = false;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -26,18 +42,38 @@ class _DrillHomeScreenState extends State<DrillHomeScreen> {
   }
 
   Future<void> _loadTasks() async {
-    final tasks = await TaskStorage.loadAll();
-    if (mounted) {
+    try {
+      final tasks = await widget.loadTasks();
+      if (!mounted) return;
       setState(() {
-        _tasks.addAll(tasks);
+        _tasks
+          ..clear()
+          ..addAll(tasks);
+        _readFailed = false;
+        _isLoading = false;
+      });
+    } catch (_) {
+      // 无法解读已有数据时，不把空列表写回磁盘。
+      if (!mounted) return;
+      setState(() {
+        _readFailed = true;
         _isLoading = false;
       });
     }
   }
 
-  /// 持久化所有任务到磁盘。
-  void _persist() {
-    TaskStorage.saveAll(_tasks);
+  Future<void> _persist() async {
+    try {
+      await widget.saveTasks(_tasks);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('暂未保存到本机，请检查可用空间后重试'),
+          action: SnackBarAction(label: '重试', onPressed: _persist),
+        ),
+      );
+    }
   }
 
   @override
@@ -46,14 +82,27 @@ class _DrillHomeScreenState extends State<DrillHomeScreen> {
       appBar: AppBar(title: const Text('钻头刀齿检测'), centerTitle: true),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
+          : _readFailed
+          ? Center(
+              child: TextButton.icon(
+                icon: const Icon(Icons.refresh),
+                label: const Text('无法读取任务，点此重试'),
+                onPressed: () {
+                  setState(() => _isLoading = true);
+                  _loadTasks();
+                },
+              ),
+            )
           : _tasks.isEmpty
           ? _buildEmptyState(context)
           : _buildTaskList(context),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _createTask,
-        icon: const Icon(Icons.add),
-        label: const Text('新建任务'),
-      ),
+      floatingActionButton: _isLoading || _readFailed
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _createTask,
+              icon: const Icon(Icons.add),
+              label: const Text('新建任务'),
+            ),
     );
   }
 
@@ -93,14 +142,75 @@ class _DrillHomeScreenState extends State<DrillHomeScreen> {
   // ── 任务列表 ────────────────────────────────────────────
 
   Widget _buildTaskList(BuildContext context) {
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 80),
-      itemCount: _tasks.length,
-      itemBuilder: (context, index) => _TaskCard(
-        task: _tasks[index],
-        onTap: () => _showTaskDetail(context, _tasks[index]),
-      ),
+    final query = _query.text.trim().toLowerCase();
+    final matches = _tasks.where((task) {
+      return (!_pendingOnly || task.completedBladeCount < task.bladeCount) &&
+          task.drillBitNumber.toLowerCase().contains(query);
+    }).toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _query,
+                  onChanged: (_) => setState(() {}),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: '搜索钻头编号',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _query.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清空搜索',
+                            icon: const Icon(Icons.close),
+                            onPressed: () => setState(_query.clear),
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilterChip(
+                label: const Text('未完成'),
+                selected: _pendingOnly,
+                onSelected: (value) => setState(() => _pendingOnly = value),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: matches.isEmpty
+              ? Center(
+                  child: TextButton(
+                    onPressed: _clearFilters,
+                    child: const Text('没有匹配任务，清除筛选'),
+                  ),
+                )
+              : ListView.builder(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 80),
+                  itemCount: matches.length,
+                  itemBuilder: (context, index) {
+                    final task = matches[index];
+                    return _TaskCard(
+                      task: task,
+                      onTap: () => _showTaskDetail(task),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
+  }
+
+  void _clearFilters() {
+    setState(() {
+      _query.clear();
+      _pendingOnly = false;
+    });
   }
 
   void _createTask() async {
@@ -111,12 +221,15 @@ class _DrillHomeScreenState extends State<DrillHomeScreen> {
     if (task == null || !mounted) return;
 
     // 步骤 2: 立即保存到列表（确保任务不会丢失）
-    setState(() => _tasks.insert(0, task));
+    _tasks.insert(0, task);
+    _clearFilters();
+    _persist();
 
     // 步骤 3: 启动拍照流程（从首页直接 push，保证 pop 能正确返回）
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => BladeCaptureScreen(task: task, bladeIndex: 0),
+        builder: (_) =>
+            BladeCaptureScreen(task: task, bladeIndex: 0, onSave: _persist),
       ),
     );
 
@@ -127,10 +240,12 @@ class _DrillHomeScreenState extends State<DrillHomeScreen> {
     }
   }
 
-  void _showTaskDetail(BuildContext context, DrillTask task) async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => TaskDetailScreen(task: task)));
+  void _showTaskDetail(DrillTask task) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TaskDetailScreen(task: task, onSave: _persist),
+      ),
+    );
     // 返回后保存并刷新 UI（刀齿选择可能已变更）
     if (mounted) {
       _persist();
