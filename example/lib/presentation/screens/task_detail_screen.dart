@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:ultralytics_yolo_example/presentation/models/drill_task.dart';
+import 'package:ultralytics_yolo_example/presentation/screens/inspection_report.dart';
 import 'package:ultralytics_yolo_example/presentation/screens/tooth_selection_screen.dart';
 
 /// 任务详情页 — 展示各刀翼状态，可进入某个刀翼进行刀齿选择。
@@ -20,7 +21,22 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   Widget build(BuildContext context) {
     final task = widget.task;
     return Scaffold(
-      appBar: AppBar(title: Text('钻头 ${task.drillBitNumber}')),
+      appBar: AppBar(
+        title: Text('钻头 ${task.drillBitNumber}'),
+        actions: [
+          IconButton(
+            tooltip: '检测摘要',
+            icon: const Icon(Icons.assignment_outlined),
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              useSafeArea: true,
+              showDragHandle: true,
+              builder: (_) => InspectionReport(task: task),
+            ),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
