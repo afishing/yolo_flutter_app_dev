@@ -55,14 +55,27 @@ class YOLOPerformanceMetrics {
   ///
   /// Returns metrics with default values if data is missing or invalid.
   factory YOLOPerformanceMetrics.fromMap(Map<String, dynamic> data) {
+    num? number(String key) {
+      final value = data[key];
+      return value is num && value.isFinite ? value : null;
+    }
+
+    // Android and iOS send capture time as milliseconds since the Unix epoch.
+    final timestamp = number('timestamp');
+    const maxMilliseconds = 8640000000000000; // DateTime supports ±100M days.
     return YOLOPerformanceMetrics(
-      fps: (data['fps'] as num?)?.toDouble() ?? 0.0,
-      processingTimeMs: (data['processingTimeMs'] as num?)?.toDouble() ?? 0.0,
-      frameNumber: (data['frameNumber'] as num?)?.toInt() ?? 0,
-      timestamp: DateTime.now(), // Use current time as fallback
-      preMs: (data['preMs'] as num?)?.toDouble() ?? 0.0,
-      inferenceMs: (data['inferenceMs'] as num?)?.toDouble() ?? 0.0,
-      postMs: (data['postMs'] as num?)?.toDouble() ?? 0.0,
+      fps: number('fps')?.toDouble() ?? 0.0,
+      processingTimeMs: number('processingTimeMs')?.toDouble() ?? 0.0,
+      frameNumber: number('frameNumber')?.toInt() ?? 0,
+      timestamp:
+          timestamp != null &&
+              timestamp >= -maxMilliseconds &&
+              timestamp <= maxMilliseconds
+          ? DateTime.fromMillisecondsSinceEpoch(timestamp.toInt())
+          : DateTime.now(),
+      preMs: number('preMs')?.toDouble() ?? 0.0,
+      inferenceMs: number('inferenceMs')?.toDouble() ?? 0.0,
+      postMs: number('postMs')?.toDouble() ?? 0.0,
     );
   }
 
